@@ -1298,6 +1298,9 @@ void RB_SurfaceMesh(md3Surface_t *surface) {
 	indexes = surface->numTriangles * 3;
 	Bob = tess.numIndexes;
 	Doug = tess.numVertexes;
+#ifdef RD_PS2
+	rp_ja_g2_surface(surface, Bob, Doug, indexes, surface->numVerts);
+#endif
 	for (j = 0 ; j < indexes ; j++) {
 		tess.indexes[Bob + j] = Doug + triangles[j];
 	}

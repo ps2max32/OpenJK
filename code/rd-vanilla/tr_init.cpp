@@ -711,6 +711,12 @@ static void InitOpenGL( void )
 		memset(&glConfig, 0, sizeof(glConfig));
 
 		window = ri.WIN_Init(&windowDesc, &glConfig);
+#ifdef RD_PS2
+		rp_ja_init(&glConfig);
+		GL_SetDefaultState();
+		R_Splash();
+		return;
+#endif
 
 		// get our config strings
 		glConfig.vendor_string = (const char *)qglGetString (GL_VENDOR);

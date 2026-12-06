@@ -763,7 +763,15 @@ typedef std::map <const char *, image_t *, CStringComparator>	AllocatedImages_t;
 AllocatedImages_t AllocatedImages;
 AllocatedImages_t::iterator itAllocatedImages;
 
-int giTextureBindNum = 1024;	// will be set to this anyway at runtime, but wtf?
+#ifdef __PS2__
+// libgl keeps texture names below MAX_TEX (2048): start at 1, no offset
+#define TEXNUM_FIRST 1
+#define TEXNUM_OFS 0
+#else
+#define TEXNUM_FIRST 1024
+#define TEXNUM_OFS 1024
+#endif
+int giTextureBindNum = TEXNUM_FIRST;	// will be set to this anyway at runtime, but wtf?
 
 int R_Images_StartIteration(void)
 {
@@ -860,7 +868,7 @@ void R_Images_Clear(void)
 	}
 
 	AllocatedImages.clear();
-	giTextureBindNum = 1024;
+	giTextureBindNum = TEXNUM_FIRST;
 }
 
 
@@ -979,6 +987,80 @@ R_CreateImage
 This is the only way any image_t are created
 ================
 */
+#ifdef __PS2__
+/*
+The PS2's pak (games/quake3/tools/ps2conv, pak.c: ps2tex.pk3): <name>.p8, a
+mipmapped image as GL_OES_compressed_paletted_texture (its own palette, 8 or
+4 bits a texel, its levels), behind a header. Uploaded with one
+glCompressedTexImage2D from the level Upload32 would start at (powers of
+two, picmip, the largest size): libgl keeps it as it is (T8 or T4 and a
+CLUT), and the big originals are not decoded and shrunk at each load.
+*/
+#define P8_HEAD 24
+static byte *ps2_p8;	// the .p8 R_CreateImage uploads
+
+static int R_PS2_P8Get( int i ) {
+	return ps2_p8[4 + i * 2] | ps2_p8[5 + i * 2] << 8;
+}
+
+static void R_PS2_UploadP8( qboolean mipmap, qboolean picmip, int *format, word *pUploadWidth, word *pUploadHeight ) {
+	int pw = R_PS2_P8Get( 2 ), ph = R_PS2_P8Get( 3 ), w0 = R_PS2_P8Get( 4 ), h0 = R_PS2_P8Get( 5 );
+	int levels = R_PS2_P8Get( 6 );
+	GLenum fmt = ps2_p8[20] | ps2_p8[21] << 8 | ps2_p8[22] << 16 | (unsigned)ps2_p8[23] << 24;
+	int bits = fmt <= GL_PALETTE4_RGB5_A1_OES ? 4 : 8;
+	int eb = fmt == GL_PALETTE4_RGBA8_OES || fmt == GL_PALETTE8_RGBA8_OES ? 4 : 3;
+	int palBytes = ( bits == 4 ? 16 : 256 ) * eb;
+	byte *pal = ps2_p8 + P8_HEAD, *lv = pal + palBytes;
+	int tw = pw, th = ph, skip = 0, n, i, bytes;
+
+	if ( picmip ) {
+		tw >>= r_picmip->integer;
+		th >>= r_picmip->integer;
+	}
+	if ( tw < 1 )
+		tw = 1;
+	if ( th < 1 )
+		th = 1;
+	while ( tw > glConfig.maxTextureSize || th > glConfig.maxTextureSize ) {
+		tw >>= 1;
+		th >>= 1;
+	}
+	while ( skip < levels - 1 && ( w0 >> skip > tw || h0 >> skip > th ) ) {
+		int lw = Q_max( w0 >> skip, 1 ), lh = Q_max( h0 >> skip, 1 );
+		lv += bits == 8 ? lw * lh : ( lw * lh + 1 ) / 2;
+		skip++;
+	}
+	n = mipmap ? levels - skip : 1;
+	bytes = palBytes;
+	for ( i = 0; i < n; i++ ) {
+		int lw = Q_max( w0 >> ( skip + i ), 1 ), lh = Q_max( h0 >> ( skip + i ), 1 );
+		bytes += bits == 8 ? lw * lh : ( lw * lh + 1 ) / 2;
+	}
+	// r_intensity (and the gamma without the hardware's) on the palette
+	for ( i = 0; i < palBytes; i += eb ) {
+		for ( int c = 0; c < 3; c++ ) {
+			byte v = s_intensitytable[pal[i + c]];
+			pal[i + c] = glConfig.deviceSupportsGamma ? v : s_gammatable[v];
+		}
+	}
+	// the palette just before the first level used
+	memmove( lv - palBytes, pal, palBytes );
+	glCompressedTexImage2D( GL_TEXTURE_2D, 1 - n, fmt, Q_max( w0 >> skip, 1 ), Q_max( h0 >> skip, 1 ), 0,
+							 bytes, lv - palBytes );
+
+	*format = fmt;
+	*pUploadWidth = Q_max( w0 >> skip, 1 );
+	*pUploadHeight = Q_max( h0 >> skip, 1 );
+	if ( mipmap ) {
+		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_filter_min );
+		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_filter_max );
+	} else {
+		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
+		qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
+	}
+}
+#endif
+
 image_t *R_CreateImage( const char *name, const byte *pic, int width, int height,
 					   GLenum format, qboolean mipmap, qboolean allowPicmip, qboolean allowTC, int glWrapClampMode)
 {
@@ -1012,7 +1094,7 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
 
 	//image->imgfileSize=fileSize;
 
-	image->texnum = 1024 + giTextureBindNum++;	// ++ is of course staggeringly important...
+	image->texnum = TEXNUM_OFS + giTextureBindNum++;	// ++ is of course staggeringly important...
 
 	// record which map it was used on...
 	//
@@ -1027,12 +1109,28 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
 	image->height = height;
 	image->wrapClampMode = glWrapClampMode;
 
+#ifdef RD_PS2
+	// rd-ps2: the file of images' by its name, or these pixels (made here)
+	rp_ja_image( image, pic, width, height );
+	{
+		const char *psNewName = GenerateImageMappingName(name);
+		Q_strncpyz(image->imgName, psNewName, sizeof(image->imgName));
+		AllocatedImages[ image->imgName ] = image;
+	}
+	return image;
+#endif
+
 	if ( qglActiveTextureARB ) {
 		GL_SelectTexture( 0 );
 	}
 
 	GL_Bind(image);
 
+#ifdef __PS2__
+	if ( ps2_p8 )
+		R_PS2_UploadP8( (qboolean)image->mipmap, allowPicmip, &image->internalFormat, &image->width, &image->height );
+	else
+#endif
 	Upload32( (unsigned *)pic,	format,
 								(qboolean)image->mipmap,
 								allowPicmip,
@@ -1087,6 +1185,35 @@ image_t	*R_FindImageFile( const char *name, qboolean mipmap, qboolean allowPicmi
 	//
 	// load the pic from disk
 	//
+#ifdef __PS2__
+	// the PS2's paletted copy of a mipmapped image, if the pak has it
+	if ( mipmap && !r_colorMipLevels->integer ) {
+		char p8name[MAX_QPATH];
+		void *buf;
+		long len;
+
+		COM_StripExtension( name, p8name, sizeof( p8name ) );
+		Q_strcat( p8name, sizeof( p8name ), ".p8" );
+		len = ri.FS_ReadFile( p8name, &buf );
+		if ( buf ) {
+			ps2_p8 = (byte *)buf;
+			image = NULL;
+			if ( len >= P8_HEAD && !memcmp( buf, "P8T1", 4 ) )
+				image = R_CreateImage( name, NULL, R_PS2_P8Get( 2 ), R_PS2_P8Get( 3 ), GL_RGBA, mipmap,
+									   allowPicmip, allowTC, glWrapClampMode );
+			ps2_p8 = NULL;
+			ri.FS_FreeFile( buf );
+			if ( image )
+				return image;
+		}
+	}
+#endif
+
+#ifdef RD_PS2
+	// in the file of images: nothing to read now
+	if ( rp_ja_image_size( name, &width, &height ) )
+		return R_CreateImage( name, NULL, width, height, GL_RGBA, mipmap, allowPicmip, allowTC, glWrapClampMode );
+#endif
 	R_LoadImage( name, &pic, &width, &height );
 	if ( !pic ) {
         return NULL;
@@ -1331,7 +1458,7 @@ void R_CreateBuiltinImages( void ) {
 
 
 	// Create the scene glow image. - AReis
-	tr.screenGlow = 1024 + giTextureBindNum++;
+	tr.screenGlow = TEXNUM_OFS + giTextureBindNum++;
 	qglDisable( GL_TEXTURE_2D );
 	qglEnable( GL_TEXTURE_RECTANGLE_ARB );
 	qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, tr.screenGlow );
@@ -1342,7 +1469,7 @@ void R_CreateBuiltinImages( void ) {
 	qglTexParameteri( GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
 
 	// Create the scene image. - AReis
-	tr.sceneImage = 1024 + giTextureBindNum++;
+	tr.sceneImage = TEXNUM_OFS + giTextureBindNum++;
 	qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, tr.sceneImage );
 	qglTexImage2D( GL_TEXTURE_RECTANGLE_ARB, 0, GL_RGBA16, glConfig.vidWidth, glConfig.vidHeight, 0, GL_RGB, GL_FLOAT, 0 );
 	qglTexParameteri( GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
@@ -1359,7 +1486,7 @@ void R_CreateBuiltinImages( void ) {
 	{
 		r_DynamicGlowHeight->integer = glConfig.vidHeight;
 	}
-	tr.blurImage = 1024 + giTextureBindNum++;
+	tr.blurImage = TEXNUM_OFS + giTextureBindNum++;
 	qglBindTexture( GL_TEXTURE_RECTANGLE_ARB, tr.blurImage );
 	qglTexImage2D( GL_TEXTURE_RECTANGLE_ARB, 0, GL_RGBA16, r_DynamicGlowWidth->integer, r_DynamicGlowHeight->integer, 0, GL_RGB, GL_FLOAT, 0 );
 	qglTexParameteri( GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR );

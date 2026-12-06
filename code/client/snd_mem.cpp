@@ -716,6 +716,10 @@ static qboolean S_LoadSound_FileLoadAndNameAdjuster(char *psFilename, byte **pDa
 #define SOUND_CHARS_DIR_LENGTH 12 // strlen( SOUND_CHARS_DIR )
 static qboolean S_LoadSound_DirIsAllowedToKeepMP3s( const char *psFilename )
 {
+#ifdef __PS2__
+	if (ps2_sndhw)
+		return qfalse;	// unpacked, for the SPU2's voices (code/ps2/snd_ps2.cpp)
+#endif
 	if ( Q_stricmpn( psFilename, SOUND_CHARS_DIR, SOUND_CHARS_DIR_LENGTH ) == 0 )
 		return qtrue;	// found a dir that's allowed to keep MP3s
 
@@ -767,6 +771,10 @@ static qboolean S_LoadSound_Actual( sfx_t *sfx )
 		len = strlen(sLoadName);
 	}
 
+#ifdef __PS2__
+	if (S_PS2_LoadAdp(sfx, sLoadName))
+		return qtrue;	// its ADPCM from ps2snd.pk3
+#endif
 	if (!S_LoadSound_FileLoadAndNameAdjuster(sLoadName, &data, &size, len))
 	{
 		return qfalse;
@@ -831,6 +839,9 @@ static qboolean S_LoadSound_Actual( sfx_t *sfx )
 										);
 
 						S_LoadSound_Finalize(&info,sfx,pbUnpackBuffer);
+#ifdef __PS2__
+						S_PS2_Encode(sfx);
+#endif
 
 #ifdef Q3_BIG_ENDIAN
 						// the MP3 decoder returns the samples in the correct endianness, but ResampleSfx byteswaps them,
@@ -921,6 +932,9 @@ static qboolean S_LoadSound_Actual( sfx_t *sfx )
 		sfx->iSoundLengthInSamples	 = info.samples;
 		sfx->pSoundData = NULL;
 		ResampleSfx( sfx, info.rate, info.width, data + info.dataofs );
+#ifdef __PS2__
+		S_PS2_Encode(sfx);
+#endif
 
 		// Open AL
 #ifdef USE_OPENAL
@@ -978,7 +992,7 @@ qboolean S_LoadSound( sfx_t *sfx )
 	return bReturn;
 }
 
-#ifdef USE_OPENAL
+#if defined(USE_OPENAL) || defined(__PS2__)
 /*
 	Precalculate the lipsync values for the whole sample
 */

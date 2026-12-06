@@ -243,6 +243,23 @@ extern vec3_t vec3_origin;
 #define VectorClearM(dst) \
 	memset((dst), 0, sizeof((dst)[0]) * 3)
 
+#ifdef __PS2__
+/* PS2: the small ones inline (a call each was 5 % of the EE's time) */
+#define Q_MATH_INLINE_VEC
+static inline void VectorAdd( const vec3_t a, const vec3_t b, vec3_t o ) { o[0] = a[0]+b[0]; o[1] = a[1]+b[1]; o[2] = a[2]+b[2]; }
+static inline void VectorSubtract( const vec3_t a, const vec3_t b, vec3_t o ) { o[0] = a[0]-b[0]; o[1] = a[1]-b[1]; o[2] = a[2]-b[2]; }
+static inline void VectorScale( const vec3_t a, float s, vec3_t o ) { o[0] = a[0]*s; o[1] = a[1]*s; o[2] = a[2]*s; }
+static inline void VectorMA( const vec3_t a, float s, const vec3_t b, vec3_t o ) { o[0] = a[0] + s*b[0]; o[1] = a[1] + s*b[1]; o[2] = a[2] + s*b[2]; }
+static inline void VectorSet( vec3_t v, float x, float y, float z ) { v[0]=x; v[1]=y; v[2]=z; }
+static inline void VectorClear( vec3_t v ) { v[0] = v[1] = v[2] = 0.0f; }
+static inline void VectorCopy( const vec3_t a, vec3_t o ) { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; }
+static inline float VectorLengthSquared( const vec3_t v ) { return v[0]*v[0] + v[1]*v[1] + v[2]*v[2]; }
+static inline void VectorInc( vec3_t v ) { v[0] += 1.0f; v[1] += 1.0f; v[2] += 1.0f; }
+static inline void VectorDec( vec3_t v ) { v[0] -= 1.0f; v[1] -= 1.0f; v[2] -= 1.0f; }
+static inline void VectorInverse( vec3_t v ) { v[0] = -v[0]; v[1] = -v[1]; v[2] = -v[2]; }
+static inline void CrossProduct( const vec3_t a, const vec3_t b, vec3_t o ) { o[0] = a[1]*b[2] - a[2]*b[1]; o[1] = a[2]*b[0] - a[0]*b[2]; o[2] = a[0]*b[1] - a[1]*b[0]; }
+static inline float DotProduct( const vec3_t a, const vec3_t b ) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+#else
 void VectorAdd( const vec3_t vec1, const vec3_t vec2, vec3_t vecOut );
 void VectorSubtract( const vec3_t vec1, const vec3_t vec2, vec3_t vecOut );
 void VectorScale( const vec3_t vecIn, float scale, vec3_t vecOut );
@@ -250,17 +267,18 @@ void VectorMA( const vec3_t vec1, float scale, const vec3_t vec2, vec3_t vecOut 
 void VectorSet( vec3_t vec, float x, float y, float z );
 void VectorClear( vec3_t vec );
 void VectorCopy( const vec3_t vecIn, vec3_t vecOut );
-float VectorLength( const vec3_t vec );
 float VectorLengthSquared( const vec3_t vec );
-void VectorNormalizeFast( vec3_t vec );
-float VectorNormalize( vec3_t vec );
-float VectorNormalize2( const vec3_t vec, vec3_t vecOut );
-void VectorAdvance( const vec3_t veca, const float scale, const vec3_t vecb, vec3_t vecc);
 void VectorInc( vec3_t vec );
 void VectorDec( vec3_t vec );
 void VectorInverse( vec3_t vec );
 void CrossProduct( const vec3_t vec1, const vec3_t vec2, vec3_t vecOut );
 float DotProduct( const vec3_t vec1, const vec3_t vec2 );
+#endif
+float VectorLength( const vec3_t vec );
+void VectorNormalizeFast( vec3_t vec );
+float VectorNormalize( vec3_t vec );
+float VectorNormalize2( const vec3_t vec, vec3_t vecOut );
+void VectorAdvance( const vec3_t veca, const float scale, const vec3_t vecb, vec3_t vecc);
 qboolean VectorCompare( const vec3_t vec1, const vec3_t vec2 );
 qboolean VectorCompare2( const vec3_t v1, const vec3_t v2 );
 

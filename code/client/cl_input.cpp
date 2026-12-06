@@ -492,6 +492,17 @@ void CL_JoystickMove( usercmd_t *cmd ) {
 		anglespeed = 0.001 * cls.frametime;
 	}
 
+#ifdef __PS2__
+	// a pad with two sticks: the left one moves (AXIS_SIDE, AXIS_FORWARD), the
+	// right one looks (AXIS_YAW, AXIS_PITCH), at cl_yawspeed / cl_pitchspeed
+	// degrees a second at full reach (-127 .. 127)
+	cl.viewangles[YAW] -= anglespeed * cl_yawspeed->value * cl.joystickAxis[AXIS_YAW] / 127.0f;
+	cl.viewangles[PITCH] += anglespeed * cl_pitchspeed->value * cl.joystickAxis[AXIS_PITCH] / 127.0f;
+	cmd->rightmove = ClampChar( cmd->rightmove + cl.joystickAxis[AXIS_SIDE] );
+	cmd->forwardmove = ClampChar( cmd->forwardmove + cl.joystickAxis[AXIS_FORWARD] );
+	return;
+#endif
+
 	if ( !in_strafe.active ) {
 		if ( cl_mYawOverride )
 		{

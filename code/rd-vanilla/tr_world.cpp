@@ -792,6 +792,15 @@ void R_AddWorldSurfaces (void) {
 	if ( tr.refdef.rdflags & RDF_NOWORLDMODEL ) {
 		return;
 	}
+#ifdef RD_PS2
+	// rd-ps2 draws the world from the map's .pmap (rp_ja_view)
+	ClearBounds( tr.viewParms.visBounds[0], tr.viewParms.visBounds[1] );
+	for ( int i = 0; i < 3; i++ ) {
+		tr.viewParms.visBounds[0][i] = tr.viewParms.ori.origin[i] - 8192;
+		tr.viewParms.visBounds[1][i] = tr.viewParms.ori.origin[i] + 8192;
+	}
+	return;
+#endif
 
 	tr.currentEntityNum = REFENTITYNUM_WORLD;
 	tr.shiftedEntityNum = tr.currentEntityNum << QSORT_REFENTITYNUM_SHIFT;

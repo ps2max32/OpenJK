@@ -64,6 +64,24 @@ Ghoul2 Insert End
 // This stuff looks a bit messy, but it's kept here as black box, and nothing appears in any .H files for other
 //	modules to worry about. I may make another module for this sometime.
 //
+#ifdef __PS2__
+/* the animations (.gla) of ps2raw.pk3 (code/ps2/tools/mkps2raw.py), mapped
+   (code/ps2/ps2_pakmap.c): read where they lie in its pages, which are
+   never written (so not to the swap file), not read into the zone */
+#include "../ps2/ps2_pakmap.h"
+static struct ps2_pak *gla_pak;
+static const void *ps2_gla(const char *name, int *len) {
+	gla_pak = ps2_pak_raw(ri.Cvar_VariableString("fs_basepath"));
+	const void *p = ps2_pak_find(gla_pak, name, len);
+	/* its words are read where they lie: aligned (mkps2raw.py), else read in */
+	return ((uintptr_t)p & 15) ? NULL : p;
+}
+/* p is ps2raw.pk3's (not the zone's) */
+qboolean R_ModelMapped(const void *p) { return (qboolean)ps2_pak_owns(gla_pak, p); }
+#else
+qboolean R_ModelMapped(const void *p) { return qfalse; }
+#endif
+
 typedef std::pair<int,int> StringOffsetAndShaderIndexDest_t;
 typedef std::vector <StringOffsetAndShaderIndexDest_t> ShaderRegisterData_t;
 struct CachedEndianedModelBinary_s
@@ -163,6 +181,14 @@ qboolean RE_RegisterModels_GetDiskFile( const char *psModelFileName, void **ppvB
 				return qtrue;
 			}
 
+#ifdef __PS2__
+		int len = 0;
+		if (COM_CompareExtension(sModelName, ".gla") && (*ppvBuffer = (void *)ps2_gla(sModelName, &len)) != NULL)
+		{
+			*pqbAlreadyCached = qfalse;
+			return qtrue;
+		}
+#endif
 		ri.FS_ReadFile( sModelName, ppvBuffer );
 		*pqbAlreadyCached = qfalse;
 
@@ -199,6 +225,7 @@ void *RE_RegisterModels_Malloc(int iSize, void *pvDiskBufferIfJustLoaded, const 
 		//
 		if ( pvDiskBufferIfJustLoaded )
 		{
+			if (!R_ModelMapped(pvDiskBufferIfJustLoaded))
 			R_MorphMallocTag( pvDiskBufferIfJustLoaded, eTag );
 		}
 		else
@@ -293,6 +320,7 @@ qboolean RE_RegisterModels_LevelLoadEnd(qboolean bDeleteEverythingNotUsedThisLev
 	#endif
 
 				if (CachedModel.pModelDiskImage) {
+					if (!R_ModelMapped(CachedModel.pModelDiskImage))
 					R_Free(CachedModel.pModelDiskImage);
 					//CachedModel.pModelDiskImage = NULL;	// REM for reference, erase() call below negates the need for it.
 					bAtLeastoneModelFreed = qtrue;
@@ -350,7 +378,7 @@ static void RE_RegisterModels_DeleteAll(void)
 	{
 		CachedEndianedModelBinary_t &CachedModel = (*itModel).second;
 
-		if (CachedModel.pModelDiskImage) {
+		if (CachedModel.pModelDiskImage && !R_ModelMapped(CachedModel.pModelDiskImage)) {
 			R_Free(CachedModel.pModelDiskImage);
 		}
 
@@ -704,7 +732,7 @@ Ghoul2 Insert End
 				goto fail;
 		}
 
-		if (!bAlreadyCached){	// important to check!!
+		if (!bAlreadyCached && !R_ModelMapped(buf)){	// important to check!!
 			ri.FS_FreeFile (buf);
 		}
 

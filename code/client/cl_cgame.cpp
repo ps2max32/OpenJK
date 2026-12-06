@@ -1426,10 +1426,17 @@ void CL_InitCGame( void ) {
 	re.EndRegistration();
 
 	// make sure everything is paged in
+#ifdef __PS2__
+	/* not on the PS2 (VM: it would bring all of it in); the level's written
+	   pages go to the swap file instead (ps2_sys.cpp) */
+	extern void PS2_LevelLoaded( void );
+	PS2_LevelLoaded();
+#else
 //	if (!Sys_LowPhysicalMemory())
 	{
 		Com_TouchMemory();
 	}
+#endif
 
 	// clear anything that got printed
 	Con_ClearNotify ();

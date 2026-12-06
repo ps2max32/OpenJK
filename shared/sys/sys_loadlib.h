@@ -35,6 +35,15 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #		define Sys_LoadFunction(h,fn) dlsym(h,fn)
 #		define Sys_LibraryError() dlerror()
 #	endif
+#elif defined(__PS2__)
+#	include <SDL.h>
+	// the renderer and the game are linked in (code/ps2/ps2_sys.cpp)
+	void *ps2_LoadLibrary( const char *name );
+	void *ps2_LoadFunction( void *handle, const char *name );
+#	define Sys_LoadLibrary(f) ps2_LoadLibrary(f)
+#	define Sys_UnloadLibrary(h) ((void)(h))
+#	define Sys_LoadFunction(h,fn) ps2_LoadFunction(h,fn)
+#	define Sys_LibraryError() "not linked in"
 #else
 #	include <SDL.h>
 #	include <SDL_loadso.h>

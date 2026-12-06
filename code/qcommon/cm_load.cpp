@@ -639,7 +639,13 @@ qboolean CM_DeleteCachedMap(qboolean bGuaranteedOkToDelete)
 	return bActuallyFreedSomething;
 }
 
+#ifdef __PS2__
+void CM_PS2_ClearLeafCache( void );
+#endif
 static void CM_LoadMap_Actual( const char *name, qboolean clientload, int *checksum, clipMap_t &cm ) {
+#ifdef __PS2__
+	CM_PS2_ClearLeafCache();
+#endif
 	const int		*buf;
 	size_t			i;
 	dheader_t		header;
@@ -878,8 +884,14 @@ qboolean CM_SameMap(const char *server)
 CM_ClearMap
 ==================
 */
+#ifdef __PS2__
+void CM_PS2_ClearLeafCache( void );
+#endif
 void CM_ClearMap( void )
 {
+#ifdef __PS2__
+	CM_PS2_ClearLeafCache();
+#endif
 	int		i;
 
 	CM_OrOfAllContentsFlagsInMap = CONTENTS_BODY;

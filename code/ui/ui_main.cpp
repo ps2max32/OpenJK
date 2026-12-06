@@ -2936,8 +2936,19 @@ void UI_LoadMenus(const char *menuFile, qboolean reset)
 
 	if (len<1)
 	{
+		// the demo's menu files: ui/demo_menus.txt, ui/demo_ingame.txt
+		const char *slash = strrchr( menuFile, '/' );
+		len = ui.FS_ReadFile( va( "ui/demo_%s", slash ? slash + 1 : menuFile ), (void **) &buffer );
+	}
+
+	if (len<1)
+	{
 		Com_Printf( va( S_COLOR_YELLOW "menu file not found: %s, using default\n", menuFile ) );
 		len = ui.FS_ReadFile("ui/menus.txt",(void **) &buffer);
+		if (len<1)
+		{
+			len = ui.FS_ReadFile("ui/demo_menus.txt",(void **) &buffer);
+		}
 
 		if (len<1)
 		{

@@ -1071,6 +1071,7 @@ void VectorCopy2( const vec2_t vecIn, vec2_t vecOut )
 ///////////////////////////////////////////////////////////////////////////
 vec3_t		vec3_origin = {0,0,0};
 
+#ifndef Q_MATH_INLINE_VEC
 void VectorAdd( const vec3_t vec1, const vec3_t vec2, vec3_t vecOut )
 {
 	vecOut[0] = vec1[0]+vec2[0];
@@ -1116,16 +1117,19 @@ void VectorCopy( const vec3_t vecIn, vec3_t vecOut )
 	vecOut[2] = vecIn[2];
 }
 
+#endif
 float VectorLength( const vec3_t vec )
 {
 	return (float)sqrt( vec[0]*vec[0] + vec[1]*vec[1] + vec[2]*vec[2] );
 }
 
+#ifndef Q_MATH_INLINE_VEC
 float VectorLengthSquared( const vec3_t vec )
 {
 	return (vec[0]*vec[0] + vec[1]*vec[1] + vec[2]*vec[2]);
 }
 
+#endif
 float Distance( const vec3_t p1, const vec3_t p2 )
 {
 	vec3_t	v;
@@ -1198,6 +1202,7 @@ void VectorAdvance( const vec3_t veca, const float scale, const vec3_t vecb, vec
 	vecc[2] = veca[2] + (scale * (vecb[2] - veca[2]));
 }
 
+#ifndef Q_MATH_INLINE_VEC
 void VectorInc( vec3_t vec ) {
 	vec[0] += 1.0f; vec[1] += 1.0f; vec[2] += 1.0f;
 }
@@ -1220,6 +1225,7 @@ float DotProduct( const vec3_t vec1, const vec3_t vec2 ) {
 	return vec1[0]*vec2[0] + vec1[1]*vec2[1] + vec1[2]*vec2[2];
 }
 
+#endif
 qboolean VectorCompare( const vec3_t vec1, const vec3_t vec2 )
 {
 	return (qboolean)(vec1[0] == vec2[0] && vec1[1] == vec2[1] && vec1[2] == vec2[2]);

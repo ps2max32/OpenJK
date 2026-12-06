@@ -204,6 +204,12 @@ static	void R_LoadLightmaps( lump_t *l, const char *psMapName, world_t &worldDat
 	if ( r_vertexLight->integer ) {
 		return;
 	}
+#ifdef RD_PS2
+	// the world's lightmaps are the .pmap's; the brush models' are white
+	for ( i = 0 ; i < count ; i++ )
+		tr.lightmaps[worldData.startLightMapIndex+i] = tr.whiteImage;
+	return;
+#endif
 
 	char sMapName[MAX_QPATH];
 	COM_StripExtension(psMapName,sMapName, sizeof(sMapName));
@@ -641,6 +647,9 @@ static void ParseFlare( dsurface_t *ds, mapVert_t *verts, msurface_t *surf, int 
 R_LoadSurfaces
 ===============
 */
+#ifdef RD_PS2
+static lump_t *ps2_models;	// RE_LoadWorldMap_Actual's models lump, for R_LoadSurfaces
+#endif
 static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump, world_t &worldData, int index ) {
 	dsurface_t	*in;
 	msurface_t	*out;
@@ -680,6 +689,14 @@ static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump, wor
 	int iFaceDataSizeRequired = 0;
 	for ( i = 0 ; i < count ; i++, in++)
 	{
+#ifdef RD_PS2
+		{
+			const dmodel_t *m0 = (const dmodel_t *)( fileBase + ps2_models->fileofs );
+			if ( ps2_models->filelen >= (int)sizeof( dmodel_t ) && i >= LittleLong( m0->firstSurface ) &&
+				 i < LittleLong( m0->firstSurface ) + LittleLong( m0->numSurfaces ) )
+				continue;
+		}
+#endif
 		switch ( LittleLong( in->surfaceType ) )
 		{
 			case MST_PLANAR:
@@ -698,9 +715,25 @@ static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump, wor
 	//
 	byte *pFaceDataBuffer	= (byte *)R_Hunk_Alloc( iFaceDataSizeRequired, qtrue );
 
+#ifdef RD_PS2
+	// the world's own surfaces (model 0) are rd-ps2's (the .pmap): only the
+	// brush models' are kept
+	static surfaceType_t ps2_skip = SF_SKIP;
+	const dmodel_t *ps2_m0 = (const dmodel_t *)( fileBase + ps2_models->fileofs );
+	int ps2_first = ps2_models->filelen >= (int)sizeof( dmodel_t ) ? LittleLong( ps2_m0->firstSurface ) : 0;
+	int ps2_num = ps2_models->filelen >= (int)sizeof( dmodel_t ) ? LittleLong( ps2_m0->numSurfaces ) : 0;
+#endif
 	// now do regular loop...
 	//
 	for ( i = 0 ; i < count ; i++, in++, out++ ) {
+#ifdef RD_PS2
+		if ( i >= ps2_first && i < ps2_first + ps2_num ) {
+			out->shader = tr.defaultShader;
+			out->fogIndex = 0;
+			out->data = &ps2_skip;
+			continue;
+		}
+#endif
 		switch ( LittleLong( in->surfaceType ) ) {
 		case MST_PATCH:
 			ParseMesh ( in, dv, out, worldData, index );
@@ -1421,6 +1454,9 @@ void RE_LoadWorldMap_Actual( const char *name, world_t &worldData, int index ) {
 	R_LoadLightmaps( &header->lumps[LUMP_LIGHTMAPS], name, worldData );
 	R_LoadPlanes (&header->lumps[LUMP_PLANES], worldData);
 	R_LoadFogs( &header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES], worldData, index );
+#ifdef RD_PS2
+	ps2_models = &header->lumps[LUMP_MODELS];
+#endif
 	R_LoadSurfaces( &header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES], worldData, index );
 	R_LoadMarksurfaces (&header->lumps[LUMP_LEAFSURFACES], worldData);
 	R_LoadNodesAndLeafs (&header->lumps[LUMP_NODES], &header->lumps[LUMP_LEAFS], worldData);
@@ -1463,6 +1499,9 @@ void RE_LoadWorldMap( const char *name )
 	*(ri.gbUsingCachedMapDataRightNow()) = qtrue;	// !!!!!!!!!!!!
 
 		RE_LoadWorldMap_Actual( name, s_worldData, 0 );
+#ifdef RD_PS2
+		rp_ja_load_world( name );
+#endif
 
 	*(ri.gbUsingCachedMapDataRightNow()) = qfalse;	// !!!!!!!!!!!!
 }

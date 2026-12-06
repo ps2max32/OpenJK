@@ -70,6 +70,9 @@ void GL_Bind( image_t *image ) {
 		texnum = tr.dlightImage->texnum;
 	}
 
+#ifdef RD_PS2
+	rp_ja_bind( image ? image : tr.defaultImage );
+#endif
 	if ( glState.currenttextures[glState.currenttmu] != texnum ) {
 		image->frameUsed = tr.frameCount;
 		glState.currenttextures[glState.currenttmu] = texnum;
@@ -541,6 +544,9 @@ static void RB_BeginDrawingView (void) {
 	}
 
 	glState.faceCulling = -1;		// force face culling to set next time
+#ifdef RD_PS2
+	rp_ja_view();
+#endif
 
 	// we will only draw a sun if there was sky rendered in this view
 	backEnd.skyRenderedThisView = qfalse;
@@ -955,6 +961,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 
 // add light flares on lights that aren't obscured
 //	RB_RenderFlares();
+#ifdef RD_PS2
+	rp_ja_view_end();
+#endif
 }
 
 
@@ -974,6 +983,9 @@ RB_SetGL2D
 */
 void	RB_SetGL2D (void) {
 	backEnd.projection2D = qtrue;
+#ifdef RD_PS2
+	rp_ja_2d();
+#endif
 
 	// set 2D virtual screen size
 	qglViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
@@ -1403,6 +1415,9 @@ const void	*RB_DrawBuffer( const void *data ) {
 
 	cmd = (const drawBufferCommand_t *)data;
 
+#ifdef RD_PS2
+	rp_ja_begin_frame();
+#endif
 	qglDrawBuffer( cmd->buffer );
 
 		// clear screen for debugging
@@ -1568,6 +1583,9 @@ const void	*RB_SwapBuffers( const void *data ) {
 
     GLimp_LogComment( "***************** RB_SwapBuffers *****************\n\n\n" );
 
+#ifdef RD_PS2
+	rp_ja_end_frame();
+#endif
 	ri.WIN_Present(&window);
 
 	backEnd.projection2D = qfalse;

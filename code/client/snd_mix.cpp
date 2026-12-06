@@ -312,7 +312,13 @@ void S_PaintChannels( int endtime ) {
 
 		// paint in the channels.
 		ch = s_channels;
-		for ( i = 0; i < MAX_CHANNELS ; i++, ch++ ) {
+#ifdef __PS2__
+		if ( ps2_sndhw )	// the channels are on the SPU2's voices (code/ps2/snd_ps2.cpp)
+			i = MAX_CHANNELS;
+		else
+#endif
+		i = 0;
+		for ( ; i < MAX_CHANNELS ; i++, ch++ ) {
 			if ( !ch->thesfx || (ch->leftvol<0.25 && ch->rightvol<0.25 )) {
 				continue;
 			}

@@ -115,6 +115,18 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
     #define DLL_EXT ".dylib"
 
+// PS2 (maxsdk): the EE, little endian, no shared objects
+#elif defined(__PS2__)
+
+	#define OS_STRING "ps2"
+	#define QINLINE inline
+	#define PATH_SEP '/'
+	#if !defined(ARCH_STRING)
+		#define ARCH_STRING "r5900"
+	#endif
+	#define Q3_LITTLE_ENDIAN
+	#define DLL_EXT ".so"
+
 // Linux
 #elif defined(__linux__) || defined(__FreeBSD_kernel__)
 

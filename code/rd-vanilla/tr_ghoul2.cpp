@@ -2885,6 +2885,9 @@ void RB_SurfaceGhoul( CRenderableSurface *surf )
 			}
 		}
 
+#ifdef RD_PS2
+		rp_ja_g2_surface(0, baseIndex, baseVertex, indexes, numVerts);
+#endif
 		glIndex_t *indexPtr = &tess.indexes[baseIndex];
 		triangles = data;
 		for (j = indexes ; j ; j--)
@@ -2921,6 +2924,9 @@ void RB_SurfaceGhoul( CRenderableSurface *surf )
 	tess.numIndexes += indexes;
 #else
 	indexes = surface->numTriangles; //*3;	//unrolled 3 times, don't multiply
+#ifdef RD_PS2
+	rp_ja_g2_surface(surface, baseIndex, baseVertex, indexes * 3, surface->numVerts);
+#endif
 	tessIndexes = &tess.indexes[baseIndex];
 	for (j = 0 ; j < indexes ; j++) {
 		*tessIndexes++ = baseVertex + *triangles++;
@@ -3965,6 +3971,8 @@ qboolean R_LoadMDXA( model_t *mod, void *buffer, const char *mod_name, qboolean 
 		assert( mdxa == buffer );
 //		memcpy( mdxa, buffer, size );	// and don't do this now, since it's the same thing
 
+		extern qboolean R_ModelMapped(const void *p);
+		if (!R_ModelMapped(mdxa)) {	// ps2raw.pk3's pages are read-only (little endian: nothing to swap)
 		LL(mdxa->ident);
 		LL(mdxa->version);
 		//LF(mdxa->fScale);
@@ -3974,6 +3982,7 @@ qboolean R_LoadMDXA( model_t *mod, void *buffer, const char *mod_name, qboolean 
 		LL(mdxa->ofsCompBonePool);
 		LL(mdxa->ofsSkel);
 		LL(mdxa->ofsEnd);
+		}
 	}
 
  	if ( mdxa->numFrames < 1 ) {

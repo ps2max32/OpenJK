@@ -117,11 +117,31 @@ int CM_PointLeafnum_r( const vec3_t p, int num, clipMap_t *local ) {
 	return -1 - num;
 }
 
+#ifdef __PS2__
+/* PS2: the same points come every frame (the view's, the misc models'
+   origins in CG_DrawMiscEnts, standing NPCs): their leaves by a small cache,
+   keyed by the point's bits and the map's nodes */
+#define PLEAF_CACHE 256
+static struct { unsigned x, y, z; const void *nodes; int leaf; } pleaf[PLEAF_CACHE];
+void CM_PS2_ClearLeafCache( void ) { memset( pleaf, 0, sizeof pleaf ); }
+#endif
+
 int CM_PointLeafnum( const vec3_t p ) {
 	if ( !cmg.numNodes ) {	// map not loaded
 		return 0;
 	}
+#ifdef __PS2__
+	unsigned x, y, z;
+	memcpy( &x, &p[0], 4 ), memcpy( &y, &p[1], 4 ), memcpy( &z, &p[2], 4 );
+	unsigned h = ( x * 0x9e3779b1u ^ y * 0x85ebca6bu ^ z * 0xc2b2ae35u ) >> 24;
+	if ( pleaf[h].x == x && pleaf[h].y == y && pleaf[h].z == z && pleaf[h].nodes == cmg.nodes )
+		return pleaf[h].leaf;
+	int leaf = CM_PointLeafnum_r (p, 0, &cmg);
+	pleaf[h].x = x, pleaf[h].y = y, pleaf[h].z = z, pleaf[h].nodes = cmg.nodes, pleaf[h].leaf = leaf;
+	return leaf;
+#else
 	return CM_PointLeafnum_r (p, 0, &cmg);
+#endif
 }
 
 

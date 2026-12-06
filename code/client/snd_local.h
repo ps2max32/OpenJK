@@ -97,9 +97,21 @@ typedef struct sfx_s {
 	ALuint		Buffer;
 #endif
 	char		*lipSyncData;
+#ifdef __PS2__
+	unsigned	ps2Sample[2][4];	// in SPU RAM, played once [0] and looping [1] (struct mx_snd_sample)
+	int			ps2Bytes;			// pSoundData is its ADPCM (code/ps2/snd_ps2.cpp), 0: 16-bit samples
+	int			ps2Mapped;			// pSoundData is in ps2snd.pk3's mapped pages, not the zone's
+#endif
 
 	struct sfx_s	*next;					// only used because of hash table when registering
 } sfx_t;
+
+// pSoundData is the zone's (not ps2snd.pk3's mapped pages)
+#ifdef __PS2__
+#define SFX_DATA_IN_ZONE(sfx) (!(sfx)->ps2Mapped)
+#else
+#define SFX_DATA_IN_ZONE(sfx) 1
+#endif
 
 typedef struct {
 	int			channels;
@@ -149,8 +161,17 @@ typedef struct
 	sfx_t		*thesfx;		// sfx structure
 	qboolean	loopSound;		// from an S_AddLoopSound call, cleared each frame
 	//
+#ifdef __PS2__
+	/* the decode buffers (76 KB a channel) in s_channel_mp3, beside: the
+	   channels themselves then fit in a page of memory */
+	MP3STREAM &mp3_header();
+	byte (&mp3_window())[50000];
+#define MP3StreamHeader mp3_header()
+#define MP3SlidingDecodeBuffer mp3_window()
+#else
 	MP3STREAM	MP3StreamHeader;
 	byte		MP3SlidingDecodeBuffer[50000/*12000*/];	// typical back-request = -3072, so roughly double is 6000 (safety), then doubled again so the 6K pos is in the middle of the buffer)
+#endif
 	int			iMP3SlidingDecodeWritePos;
 	int			iMP3SlidingDecodeWindowPos;
 
@@ -168,6 +189,23 @@ typedef struct
 	int			iStartTime;		// Time playback of Source begins
 	int			lSlotID;		// ID of Slot rendering Source's environment (enables a send to this FXSlot)
 } channel_t;
+
+#ifdef __PS2__
+typedef struct {
+	MP3STREAM	header;
+	byte		window[50000];
+} channel_mp3_t;
+/* a channel's buffers: s_channels' and the music tracks' (snd_dma.cpp) */
+channel_mp3_t *channel_mp3(const channel_t *ch);
+/* its stream's header cleared: nothing to do for a channel that never played
+   an MP3 (its buffers are made at its first) */
+void channel_mp3_clear(const channel_t *ch);
+#define CHANNEL_MP3_CLEAR(ch) channel_mp3_clear(ch)
+inline MP3STREAM &channel_t::mp3_header() { return channel_mp3(this)->header; }
+inline byte (&channel_t::mp3_window())[50000] { return channel_mp3(this)->window; }
+#else
+#define CHANNEL_MP3_CLEAR(ch) memset(&(ch)->MP3StreamHeader, 0, sizeof(MP3STREAM))
+#endif
 
 
 #define	WAV_FORMAT_PCM		1
@@ -237,7 +275,19 @@ void S_memoryLoad(sfx_t *sfx);
 //
 //////////////////////////////////
 
+#ifdef __PS2__
+// the sounds on the SPU2's voices (code/ps2/snd_ps2.cpp)
+extern int ps2_sndhw;
+void S_PS2_Init(void);
+void S_PS2_Encode(sfx_t *sfx);
+qboolean S_PS2_LoadAdp(sfx_t *sfx, const char *name);
+void S_PS2_FreeSfx(sfx_t *sfx);
+void S_PS2_Update(void);
+void S_PS2_StopAll(void);
+int S_PS2_Amplitude(const channel_t *ch, int s_oldpaintedtime);
+void S_PreProcessLipSync(sfx_t *sfx);
+#endif
+
 #include "cl_mp3.h"
 
 #endif	// #ifndef SND_LOCAL_H
-

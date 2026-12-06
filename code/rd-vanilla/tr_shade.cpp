@@ -171,6 +171,10 @@ without compiled vertex arrays.
 ==================
 */
 static void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
+#ifdef RD_PS2
+	rp_ja_draw_elements( numIndexes, indexes );
+	return;
+#endif
 	int		primitives;
 
 	primitives = r_primitives->integer;
@@ -428,6 +432,9 @@ void RB_BeginSurface( shader_t *shader, int fogNum ) {
 
 	tess.numIndexes = 0;
 	tess.numVertexes = 0;
+#ifdef RD_PS2
+	rp_ja_g2_n = 0;
+#endif
 	tess.shader = state;//shader;
 	tess.fogNum = fogNum;
 	tess.dlightBits = 0;		// will be OR'd in by surface functions
@@ -1436,6 +1443,15 @@ static void ComputeColors( shaderStage_t *pStage, alphaGen_t forceAlphaGen, colo
 			memset( tess.svars.colors, tr.identityLightByte, tess.numVertexes * 4 );
 			break;
 		case CGEN_LIGHTING_DIFFUSE:
+#ifdef RD_PS2
+			/* a model's: lit by VU1 (rp_ja.cpp's draw_mesh) */
+			if ( backEnd.currentEntity && backEnd.currentEntity != &tr.worldEntity ) {
+				rp_ja_lit = 1;
+				for ( i = 0; i < tess.numVertexes; i++ )
+					tess.svars.colors[i][3] = 0xff;
+				break;
+			}
+#endif
 			RB_CalcDiffuseColor( ( unsigned char * ) tess.svars.colors );
 			break;
 		case CGEN_LIGHTING_DIFFUSE_ENTITY:
@@ -1658,6 +1674,9 @@ ComputeTexCoords
 static void ComputeTexCoords( shaderStage_t *pStage ) {
 	int		i;
 	int b;
+#ifdef RD_PS2
+	rp_ja_st_model = pStage->bundle[0].tcGen == TCGEN_TEXTURE && pStage->bundle[0].numTexMods == 0;
+#endif
 
 	for ( b = 0; b < NUM_TEXTURE_BUNDLES; b++ ) {
 		int tm;

@@ -2,6 +2,7 @@
 #include "sscanf.h"
 
 #include <cctype>
+#include <cstdlib>
 #include <algorithm>
 
 namespace Q
@@ -43,7 +44,12 @@ namespace Q
 	{
 		if( pos > lhs.size() )
 		{
+#ifdef __PS2__
+			// built without exceptions
+			abort();
+#else
 			throw std::out_of_range( "Q::substr called with out-of-bounds pos parameter!" );
+#endif
 		}
 		auto start = lhs.begin() + pos;
 		auto end = count == std::string::npos ? lhs.end() : std::min( start + count, lhs.end() );

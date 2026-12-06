@@ -759,6 +759,9 @@ qboolean RE_ProcessDissolve(void)
 //
 qboolean RE_InitDissolve(qboolean bForceCircularExtroWipe)
 {
+#ifdef RD_PS2
+	return qfalse;	// no copy of the screen
+#endif
 	R_IssuePendingRenderCommands();
 
 //	ri.Printf( PRINT_ALL, "RE_InitDissolve()\n");

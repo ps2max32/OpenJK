@@ -34,6 +34,17 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 #include "snd_local.h"
 #include "cl_mp3.h"
 #include "snd_music.h"
+#ifdef __PS2__
+#include "../ps2/ps2_pakmap.h"
+extern "C" {
+#include <mx/snd.h>
+}
+/* the dynamic music as SPU ADPCM (<name>.ads of ps2raw.pk3, mkps2raw.py) on
+   mxsnd's ADPCM streams: the SPU2's voices play it, the EE decodes nothing */
+#ifdef MX_SND_ADPCM_STREAMS
+#define PS2_MUSIC_ADS 1
+#endif
+#endif
 #define __STDC_FORMAT_MACROS
 #include <inttypes.h>
 #if defined(_WIN32)
@@ -106,15 +117,46 @@ typedef struct
 	fileHandle_t s_backgroundFile;	// valid handle, else -1 if an MP3 (so that NZ compares still work)
 	wavinfo_t	s_backgroundInfo;
 	int			s_backgroundSamples;
+#ifdef PS2_MUSIC_ADS
+	// its .ads (NULL: the MP3 decoded on the EE), and where its play starts:
+	//	a play is a ticket, which the struct copies (the fader) keep with the stream
+	const byte	*pAds;
+	int			iAdsSamples, iAdsRate, iAdsChunk;
+	int			iAdsPos;
+	unsigned	uAdsTicket;
+	int AdsChunkSamples() const { return iAdsChunk / 16 * 28; }
+#endif
 
 	void Rewind()
 	{
+#ifdef PS2_MUSIC_ADS
+		if (pAds)
+		{
+			extern unsigned g_uAdsTickets;
+			iAdsPos = 0;
+			uAdsTicket = ++g_uAdsTickets;
+			s_backgroundSamples = iAdsSamples;
+			return;
+		}
+#endif
 		MP3Stream_Rewind( &chMP3_Bgrnd );
 		s_backgroundSamples = sfxMP3_Bgrnd.iSoundLengthInSamples;
 	}
 
 	void SeekTo(float fTime)
 	{
+#ifdef PS2_MUSIC_ADS
+		if (pAds)
+		{
+			extern unsigned g_uAdsTickets;
+			int spc = AdsChunkSamples(), at = (int)(fTime * (float)iAdsRate);
+			at = at < 0 ? 0 : at >= iAdsSamples ? iAdsSamples - 1 : at;
+			iAdsPos = at / spc * spc;	// the streams start at a pair
+			uAdsTicket = ++g_uAdsTickets;
+			s_backgroundSamples = iAdsSamples - iAdsPos;
+			return;
+		}
+#endif
 		chMP3_Bgrnd.iMP3SlidingDecodeWindowPos = 0;
 		chMP3_Bgrnd.iMP3SlidingDecodeWritePos = 0;
 		MP3Stream_SeekTo( &chMP3_Bgrnd, fTime );
@@ -128,6 +170,155 @@ static void S_SetDynamicMusicState( MusicState_e musicState );
 #define fDYNAMIC_XFADE_SECONDS (1.0f)
 
 static MusicInfo_t	tMusic_Info[eBGRNDTRACK_NUMBEROF]	= {};
+#ifdef PS2_MUSIC_ADS
+unsigned g_uAdsTickets;
+static qboolean s_bAdsOff;	// mxsnd has no ADPCM streams (an older mxsnd.irx): the MP3s on the EE
+#define ADS_STREAMS 2	// the track and the one fading out
+static struct
+{
+	unsigned	uTicket;	// the play it has (0: none)
+	int			iNextPair;	// the next pair of the .ads to queue
+	int			iBase;		// the sample its first pair starts at
+} s_Ads[ADS_STREAMS];
+
+static qboolean Ads_TicketActive(unsigned uTicket)
+{
+	for (int i = 0; i < eBGRNDTRACK_NUMBEROF; i++)
+		if (tMusic_Info[i].bActive && tMusic_Info[i].pAds && tMusic_Info[i].uAdsTicket == uTicket)
+			return qtrue;
+	return qfalse;
+}
+
+static void Ads_Stop(int n)
+{
+	if (s_Ads[n].uTicket)
+		mx_snd_adpcm_close(n);	// its voices back to the sounds
+	s_Ads[n].uTicket = 0;
+}
+
+// the track's play on its stream (taking a free one at its start): what it
+//	queues, its volume (0 .. 1), and where it is
+static void Ads_Update(MusicInfo_t *p, float fVolume)
+{
+	int n;
+	for (n = 0; n < ADS_STREAMS && s_Ads[n].uTicket != p->uAdsTicket; n++)
+		;
+	if (n == ADS_STREAMS)
+	{
+		for (n = 0; n < ADS_STREAMS && s_Ads[n].uTicket && Ads_TicketActive(s_Ads[n].uTicket); n++)
+			;
+		if (n == ADS_STREAMS)
+			return;	// both play (can't happen: a track and its fader)
+		Ads_Stop(n);
+		if (mx_snd_adpcm_open(n, (u32)p->iAdsRate) < 0)
+		{
+			// no streams (an older mxsnd.irx): every track as its MP3, from
+			//	where it is (the MP3 decoder is at the start: rewound)
+			Com_Printf("ps2: mxsnd has no ADPCM streams: the music as MP3 on the EE\n");
+			s_bAdsOff = qtrue;
+			for (int i = 0; i < eBGRNDTRACK_NUMBEROF; i++)
+				if (tMusic_Info[i].pAds)
+				{
+					tMusic_Info[i].pAds = NULL;
+					tMusic_Info[i].Rewind();
+				}
+			return;
+		}
+		s_Ads[n].uTicket	= p->uAdsTicket;
+		s_Ads[n].iNextPair	= p->iAdsPos / p->AdsChunkSamples();
+		s_Ads[n].iBase		= s_Ads[n].iNextPair * p->AdsChunkSamples();
+	}
+	const int iPairBytes = 2 * p->iAdsChunk, iPairs = (p->iAdsSamples + p->AdsChunkSamples() - 1) / p->AdsChunkSamples();
+	while (s_Ads[n].iNextPair < iPairs && mx_snd_adpcm_room(n) >= (u32)iPairBytes &&
+		   mx_snd_adpcm_queue(n, p->pAds + 16 + s_Ads[n].iNextPair * iPairBytes, (u32)iPairBytes) == (u32)iPairBytes)
+	{
+		s_Ads[n].iNextPair++;
+	}
+	int v = (int)(fVolume * (float)MX_SND_VOL_MAX);
+	mx_snd_adpcm_volume(n, v < 0 ? 0 : v > MX_SND_VOL_MAX ? MX_SND_VOL_MAX : v);
+	int iPos = s_Ads[n].iBase + (int)mx_snd_adpcm_played(n);
+	p->s_backgroundSamples = iPos < p->iAdsSamples ? p->iAdsSamples - iPos : 0;
+	if (!p->s_backgroundSamples)
+		p->Rewind();	// played out (the dynamic music loops before its end): from the start
+}
+
+// the streams whose play no track has any more (switched, faded out) stop
+static void Ads_Sweep(void)
+{
+	for (int n = 0; n < ADS_STREAMS; n++)
+		if (s_Ads[n].uTicket && !Ads_TicketActive(s_Ads[n].uTicket))
+			Ads_Stop(n);
+}
+
+// its .ads (music/<name>.ads of ps2raw.pk3, mkps2raw.py), for a dynamic track
+static void Ads_Find(MusicInfo_t *p, const char *psMP3)
+{
+	char sName[MAX_QPATH];
+	COM_StripExtension(psMP3, sName, sizeof sName);
+	Q_strcat(sName, sizeof sName, ".ads");
+	int iLen = 0;
+	const byte *a = (const byte *)ps2_pak_find(ps2_pak_raw(Cvar_VariableString("fs_basepath")), sName, &iLen);
+	p->pAds = NULL;
+	if (s_bAdsOff || !a || iLen < 16 || memcmp(a, "ADS1", 4))
+		return;
+	memcpy(&p->iAdsRate, a + 4, 4), memcpy(&p->iAdsSamples, a + 8, 4), memcpy(&p->iAdsChunk, a + 12, 4);
+	if (p->iAdsChunk != MX_SND_ADPCM_HALF || p->iAdsSamples <= 0 ||
+		16 + (p->iAdsSamples + p->AdsChunkSamples() - 1) / p->AdsChunkSamples() * 2 * p->iAdsChunk > iLen)
+		return;
+	p->pAds = a;
+	p->iAdsPos = 0;
+	p->uAdsTicket = ++g_uAdsTickets;
+}
+#endif
+
+// the track's time played and left, in seconds
+static float Music_Elapsed(MusicInfo_t *p)
+{
+#ifdef PS2_MUSIC_ADS
+	if (p->pAds)
+		return (float)(p->iAdsSamples - p->s_backgroundSamples) / (float)p->iAdsRate;
+#endif
+	return MP3Stream_GetPlayingTimeInSeconds( &p->chMP3_Bgrnd.MP3StreamHeader ) - MP3Stream_GetRemainingTimeInSeconds( &p->chMP3_Bgrnd.MP3StreamHeader );
+}
+static float Music_Remaining(MusicInfo_t *p)
+{
+#ifdef PS2_MUSIC_ADS
+	if (p->pAds)
+		return (float)p->s_backgroundSamples / (float)p->iAdsRate;
+#endif
+	return MP3Stream_GetRemainingTimeInSeconds( &p->chMP3_Bgrnd.MP3StreamHeader );
+}
+#ifdef __PS2__
+/* the MP3 decode buffers of the channels and the music's tracks, made when
+   one first decodes an MP3: the sounds are ADPCM on the SPU2 (ps2snd.pk3),
+   the dynamic music too (.ads, with mxsnd's ADPCM streams), so none are
+   made then, and a sound's start (which clears its channel's stream)
+   touches no page of them */
+static channel_mp3_t *s_channel_mp3[eBGRNDTRACK_NUMBEROF];
+static channel_mp3_t *s_channel_mp3_ch[MAX_CHANNELS];
+static channel_mp3_t *channel_mp3_make(channel_mp3_t *&m) {
+	if (!m && !(m = (channel_mp3_t *)calloc(1, sizeof *m)))
+		Com_Error(ERR_FATAL, "channel_mp3: no memory");
+	return m;
+}
+channel_mp3_t *channel_mp3(const channel_t *ch) {
+	if (ch >= s_channels && ch < s_channels + MAX_CHANNELS)
+		return channel_mp3_make(s_channel_mp3_ch[ch - s_channels]);
+	for (int i = 0; i < eBGRNDTRACK_NUMBEROF; i++)
+		if (ch == &tMusic_Info[i].chMP3_Bgrnd)
+			return channel_mp3_make(s_channel_mp3[i]);
+	Com_Error(ERR_FATAL, "channel_mp3: not a channel");
+	return 0;
+}
+void channel_mp3_clear(const channel_t *ch) {
+	if (ch >= s_channels && ch < s_channels + MAX_CHANNELS && !s_channel_mp3_ch[ch - s_channels])
+		return;
+	for (int i = 0; i < eBGRNDTRACK_NUMBEROF; i++)
+		if (ch == &tMusic_Info[i].chMP3_Bgrnd && !s_channel_mp3[i])
+			return;
+	memset(&channel_mp3(ch)->header, 0, sizeof(MP3STREAM));
+}
+#endif
 static qboolean		bMusic_IsDynamic					= qfalse;
 static MusicState_e	eMusic_StateActual					= eBGRNDTRACK_EXPLORE;	// actual state, can be any enum
 static MusicState_e	eMusic_StateRequest					= eBGRNDTRACK_EXPLORE;	// requested state, can only be explore, action, boss, or silence
@@ -348,12 +539,15 @@ const GUID EAX_REVERB_EFFECT = { 0xcf95c8f, 0xa3cc, 0x4849, { 0xb0, 0xb6, 0x83, 
 static inline void Channel_Clear(channel_t *ch)
 {
 	// memset (ch, 0, sizeof(*ch));
-
+#ifdef __PS2__
+	memset(ch,0,sizeof(*ch));	// its decode buffers are in s_channel_mp3
+#else
 	memset(ch,0,offsetof(channel_t,MP3SlidingDecodeBuffer));
 
 	byte *const p = (byte *)ch + offsetof(channel_t,MP3SlidingDecodeBuffer) + sizeof(ch->MP3SlidingDecodeBuffer);
 
 	memset(p,0,(sizeof(*ch) - offsetof(channel_t,MP3SlidingDecodeBuffer)) - sizeof(ch->MP3SlidingDecodeBuffer));
+#endif
 }
 
 // ====================================================================
@@ -621,6 +815,9 @@ void S_Init( void ) {
 		r = SNDDMA_Init(s_khz->integer);
 
 		if ( r ) {
+#ifdef __PS2__
+			S_PS2_Init();
+#endif
 			s_soundStarted = 1;
 			s_soundMuted = qtrue;
 	//		s_numSfx = 0;	// do NOT do this here now!!!
@@ -1331,7 +1528,7 @@ channel_t *S_OpenALPickChannel(int entnum, int entchannel)
 	}
 
 	// Reset channel variables
-	memset(&ch_firstToDie->MP3StreamHeader, 0, sizeof(MP3STREAM));
+	CHANNEL_MP3_CLEAR(ch_firstToDie);
 	ch_firstToDie->bLooping = false;
 	ch_firstToDie->bProcessed = false;
 	ch_firstToDie->bStreaming = false;
@@ -1504,7 +1701,7 @@ void S_StartAmbientSound( const vec3_t origin, int entityNum, unsigned char volu
 	}
 	else
 	{
-		memset(&ch->MP3StreamHeader,0,						sizeof(ch->MP3StreamHeader));
+		CHANNEL_MP3_CLEAR(ch);
 	}
 }
 
@@ -1631,7 +1828,7 @@ void S_StartSound(const vec3_t origin, int entityNum, soundChannel_t entchannel,
 	}
 	else
 	{
-		memset(&ch->MP3StreamHeader,0,						sizeof(ch->MP3StreamHeader));
+		CHANNEL_MP3_CLEAR(ch);
 	}
 }
 
@@ -1766,7 +1963,7 @@ void S_CIN_StopSound(sfxHandle_t sfxHandle)
 #endif
 			SND_FreeSFXMem(ch->thesfx);	// heh, may as well...
 			ch->thesfx = NULL;
-			memset(&ch->MP3StreamHeader, 0, sizeof(MP3STREAM));
+			CHANNEL_MP3_CLEAR(ch);
 			ch->bLooping = false;
 			ch->bProcessed = false;
 			ch->bPlaying = false;
@@ -1801,7 +1998,7 @@ void S_StopSounds(void)
 			alSourceStop(s_channels[i].alSource);
 			alSourcei(s_channels[i].alSource, AL_BUFFER, NULL);
 			ch->thesfx = NULL;
-			memset(&ch->MP3StreamHeader, 0, sizeof(MP3STREAM));
+			CHANNEL_MP3_CLEAR(ch);
 			ch->bLooping = false;
 			ch->bProcessed = false;
 			ch->bPlaying = false;
@@ -1812,6 +2009,9 @@ void S_StopSounds(void)
 	{
 #endif
 		memset(s_channels, 0, sizeof(s_channels));
+#ifdef __PS2__
+		S_PS2_StopAll();
+#endif
 #ifdef USE_OPENAL
 	}
 #endif
@@ -2020,7 +2220,7 @@ void S_AddLoopSounds (void)
 		}
 		else
 		{
-			memset(&ch->MP3StreamHeader,0,						sizeof(ch->MP3StreamHeader));
+			CHANNEL_MP3_CLEAR(ch);
 		}
 	}
 }
@@ -2673,6 +2873,11 @@ void S_DoLipSynchs( const int s_oldpaintedtime )
 		if ( ch->entchannel == CHAN_VOICE || ch->entchannel == CHAN_VOICE_ATTEN || ch->entchannel == CHAN_VOICE_GLOBAL )
 		{
 			// go away and work out amplitude for this sound we are playing right now.
+#ifdef __PS2__
+			if (ps2_sndhw)
+				s_entityWavVol[ ch->entnum ] = S_PS2_Amplitude( ch, s_oldpaintedtime );
+			else
+#endif
 			s_entityWavVol[ ch->entnum ] = S_CheckAmplitude( ch, s_oldpaintedtime );
 			if ( s_show->integer == 3 ) {
 				Com_Printf( "(%i)%i %s vol = %i\n", ch->entnum, i, ch->thesfx->sSoundName, s_entityWavVol[ ch->entnum ] );
@@ -3046,6 +3251,9 @@ void S_Update_(void) {
 
 		const int s_oldpaintedtime = s_paintedtime;
 
+#ifdef __PS2__
+		S_PS2_Update();	// the SPU2's voices: the channels' starts, before S_ScanChannelStarts takes them
+#endif
 		// clear any sound effects that end before the current time,
 		// and start any new sounds
 		S_ScanChannelStarts();
@@ -3862,7 +4070,7 @@ void S_SoundList_f( void ) {
 			cv_MP3overhead &&
 			!sfx->bDefaultSound &&
 			!sfx->pMP3StreamHeader &&
-			sfx->pSoundData &&
+			sfx->pSoundData && SFX_DATA_IN_ZONE(sfx) &&
 			(Z_Size(sfx->pSoundData) > cv_MP3overhead->integer));
 
 		if (bMP3DumpOverride || (!bShouldBeMP3 && (!bWavOnly || sfx->eSoundCompressionMethod == ct_16)))
@@ -3906,7 +4114,7 @@ void S_SoundList_f( void ) {
 			{
 				if (bDumpThisOne)
 				{
-					iTotalBytes += (sfx->bInMemory && sfx->pSoundData) ? Z_Size(sfx->pSoundData) : 0;
+					iTotalBytes += (sfx->bInMemory && sfx->pSoundData && SFX_DATA_IN_ZONE(sfx)) ? Z_Size(sfx->pSoundData) : 0;
 					iTotalBytes += (sfx->bInMemory && sfx->pMP3StreamHeader) ? sizeof(*sfx->pMP3StreamHeader) : 0;
 					total		+=  sfx->bInMemory ? size : 0;
 				}
@@ -4062,8 +4270,14 @@ static void FreeMusic( MusicInfo_t *pMusicInfo )
 {
 	if (pMusicInfo->pLoadedData)
 	{
+#ifdef __PS2__
+		if (!ps2_pak_owns(ps2_pak_raw(Cvar_VariableString("fs_basepath")), pMusicInfo->pLoadedData))
+#endif
 		Z_Free(pMusicInfo->pLoadedData);
-		pMusicInfo->pLoadedData		= NULL;		// these two MUST be kept as valid/invalid together
+		pMusicInfo->pLoadedData		= NULL;
+#ifdef PS2_MUSIC_ADS
+		pMusicInfo->pAds			= NULL;
+#endif		// these two MUST be kept as valid/invalid together
 		pMusicInfo->sLoadedDataName[0]= '\0';	//
 		pMusicInfo->iLoadedDataLen	= 0;
 	}
@@ -4138,10 +4352,23 @@ static qboolean S_StartBackgroundTrack_Actual( MusicInfo_t *pMusicInfo, qboolean
 		{
 			if (!pMusicInfo->pLoadedData)
 			{
+#ifdef __PS2__
+				/* in ps2raw.pk3's mapped pages (code/ps2/ps2_pakmap.c), read
+				   where it lies: not in the zone, never to the swap file */
+				int iLen = 0;
+				const void *pv = ps2_pak_find(ps2_pak_raw(Cvar_VariableString("fs_basepath")), name, &iLen);
+				if (pv && iLen == pMusicInfo->iLoadedDataLen)
+				{
+					pMusicInfo->pLoadedData = (byte *) pv;
+				}
+				else
+#endif
+				{
 				pMusicInfo->pLoadedData = (byte *) Z_Malloc(pMusicInfo->iLoadedDataLen, TAG_SND_DYNAMICMUSIC, qfalse);
 
 				S_ClearSoundBuffer();
 				FS_Read(pMusicInfo->pLoadedData, pMusicInfo->iLoadedDataLen, pMusicInfo->s_backgroundFile);
+				}
 				Q_strncpyz(pMusicInfo->sLoadedDataName, name, sizeof(pMusicInfo->sLoadedDataName));
 			}
 
@@ -4204,6 +4431,10 @@ static qboolean S_StartBackgroundTrack_Actual( MusicInfo_t *pMusicInfo, qboolean
 
 				pMusicInfo->bIsMP3 = qtrue;
 				bMusicSucceeded = qtrue;
+#ifdef PS2_MUSIC_ADS
+				if (qbDynamic)
+					Ads_Find(pMusicInfo, name);
+#endif
 			}
 			else
 			{
@@ -4348,7 +4579,6 @@ static void S_HandleDynamicMusicStateChange( void )
 		//
 		if (Music_StateCanBeInterrupted( eMusic_StateActual, eMusic_StateRequest ))
 		{
-			LP_MP3STREAM pMP3StreamActual = &tMusic_Info[ eMusic_StateActual ].chMP3_Bgrnd.MP3StreamHeader;
 
 			switch (eMusic_StateRequest)
 			{
@@ -4361,7 +4591,7 @@ static void S_HandleDynamicMusicStateChange( void )
 							// find the transition track to play, and the entry point for explore when we get there,
 							//	and also see if we're at a permitted exit point to switch at all...
 							//
-							float fPlayingTimeElapsed = MP3Stream_GetPlayingTimeInSeconds( pMP3StreamActual ) - MP3Stream_GetRemainingTimeInSeconds( pMP3StreamActual );
+							float fPlayingTimeElapsed = Music_Elapsed( &tMusic_Info[ eMusic_StateActual ] );
 
 							// supply:
 							//
@@ -4417,7 +4647,7 @@ static void S_HandleDynamicMusicStateChange( void )
 							// find the transition track to play, and the entry point for explore when we get there,
 							//	and also see if we're at a permitted exit point to switch at all...
 							//
-							float fPlayingTimeElapsed = MP3Stream_GetPlayingTimeInSeconds( pMP3StreamActual ) - MP3Stream_GetRemainingTimeInSeconds( pMP3StreamActual );
+							float fPlayingTimeElapsed = Music_Elapsed( &tMusic_Info[ eMusic_StateActual ] );
 
 							MusicState_e	eTransition;
 							float			fNewTrackEntryTime = 0.0f;
@@ -4651,6 +4881,10 @@ void S_StopBackgroundTrack( void )
 	{
 		S_StopBackgroundTrack_Actual( &tMusic_Info[i] );
 	}
+#ifdef PS2_MUSIC_ADS
+	for (int n = 0; n < ADS_STREAMS; n++)
+		Ads_Stop(n);
+#endif
 
 	s_rawend = 0;
 }
@@ -4705,6 +4939,13 @@ static qboolean S_UpdateBackgroundTrack_Actual( MusicInfo_t *pMusicInfo, qboolea
 
 	pMusicInfo->fSmoothedOutVolume = (pMusicInfo->fSmoothedOutVolume + fMasterVol)/2.0f;
 //	OutputDebugString(va("%f\n",pMusicInfo->fSmoothedOutVolume));
+#ifdef PS2_MUSIC_ADS
+	if (pMusicInfo->pAds && bMusic_IsDynamic)
+	{
+		Ads_Update(pMusicInfo, pMusicInfo->fSmoothedOutVolume);
+		return qfalse;
+	}
+#endif
 
 	// don't bother playing anything if musicvolume is 0
 	if ( pMusicInfo->fSmoothedOutVolume <= 0 ) {
@@ -4965,7 +5206,7 @@ static void S_UpdateBackgroundTrack( void )
 					}
 				}
 
-				float fRemainingTimeInSeconds = MP3Stream_GetRemainingTimeInSeconds( &pMusicInfoCurrent->chMP3_Bgrnd.MP3StreamHeader );
+				float fRemainingTimeInSeconds = Music_Remaining( pMusicInfoCurrent );
 				// Com_Printf("Remaining: %3.3f\n",fRemainingTimeInSeconds);
 
 				if ( fRemainingTimeInSeconds < fDYNAMIC_XFADE_SECONDS*2 )
@@ -4989,6 +5230,12 @@ static void S_UpdateBackgroundTrack( void )
 						// copy current track to fader...
 						//
 						*pMusicInfoFadeOut = *pMusicInfoCurrent;	// struct copy
+#ifdef __PS2__
+#ifdef PS2_MUSIC_ADS
+						if (!pMusicInfoCurrent->pAds)	// (an .ads's play goes with the copy: its ticket)
+#endif
+						*channel_mp3(&pMusicInfoFadeOut->chMP3_Bgrnd) = *channel_mp3(&pMusicInfoCurrent->chMP3_Bgrnd);	// its buffers too
+#endif
 						pMusicInfoFadeOut->iXFadeVolumeSeekTime	= Sys_Milliseconds();
 						pMusicInfoFadeOut->iXFadeVolumeSeekTo	= 0;
 						//
@@ -5032,6 +5279,9 @@ static void S_UpdateBackgroundTrack( void )
 			S_StartBackgroundTrack( sMusic_BackgroundLoop, sMusic_BackgroundLoop, qfalse );
 		}
 	}
+#ifdef PS2_MUSIC_ADS
+	Ads_Sweep();
+#endif
 }
 
 
@@ -5064,11 +5314,23 @@ byte *SND_malloc(int iSize, sfx_t *sfx)
 //
 void SND_setup()
 {
+#ifndef __PS2__
 	s_soundpoolmegs = Cvar_Get("s_soundpoolmegs", "25", CVAR_ARCHIVE);
+#endif
+#ifdef __PS2__
+	// at most this much sound loaded: the oldest sounds are freed for new ones
+	// (a level's voices, otherwise 38 MB for t1_sour)
+	s_soundpoolmegs = Cvar_Get("s_soundpoolmegs", "-8", CVAR_ARCHIVE);
+	if (s_soundpoolmegs->integer >= 0)
+	{
+		Cvar_Set("s_soundpoolmegs", "-8");	// a PC's value from a config
+	}
+#else
 	if (Sys_LowPhysicalMemory() )
 	{
 		Cvar_Set("s_soundpoolmegs", "0");
 	}
+#endif
 
 //	Com_Printf("Sound memory manager started\n");
 }
@@ -5079,7 +5341,7 @@ void SND_setup()
 static int SND_MemUsed(sfx_t *sfx)
 {
 	int iSize = 0;
-	if (sfx->pSoundData){
+	if (sfx->pSoundData && SFX_DATA_IN_ZONE(sfx)){
 		iSize += Z_Size(sfx->pSoundData);
 	}
 
@@ -5126,10 +5388,21 @@ static int SND_FreeSFXMem(sfx_t *sfx)
 	}
 #endif
 
+#ifdef __PS2__
+	S_PS2_FreeSfx(sfx);
+	if (sfx->lipSyncData) {
+		iBytesFreed += Z_Free(sfx->lipSyncData);
+		sfx->lipSyncData = NULL;
+	}
+#endif
 	if (						sfx->pSoundData) {
+		if (SFX_DATA_IN_ZONE(sfx))
 		iBytesFreed +=	Z_Free(	sfx->pSoundData );
 								sfx->pSoundData = NULL;
 	}
+#ifdef __PS2__
+	sfx->ps2Mapped = 0;
+#endif
 
 	sfx->bInMemory = false;
 

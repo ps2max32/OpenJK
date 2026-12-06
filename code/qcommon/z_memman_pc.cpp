@@ -67,6 +67,11 @@ struct	zoneHeader_s		*pPrev;
 		int					iSnapshotNumber;
 #endif
 
+#ifdef __PS2__
+		// 32 bytes (the size it has on 64-bit systems): the memory after it
+		// aligned for 64-bit loads and stores (the R5900 has no unaligned ones)
+		int					iPad[3];
+#endif
 } zoneHeader_t;
 
 typedef struct
@@ -104,6 +109,13 @@ typedef struct zone_s
 	zoneStats_t				Stats;
 	zoneHeader_t			Header;
 } zone_t;
+
+#ifdef __PS2__
+// the zone's small blocks by tag (code/ps2/ps2_posix.c)
+extern "C" void *ps2_zalloc(unsigned bytes, int tag, int zero);
+extern "C" int ps2_zfree(void *p, unsigned bytes, int tag);
+extern "C" void *ps2_zalloc_snd(unsigned bytes, int zero);
+#endif
 
 cvar_t	*com_validateZone;
 
@@ -182,27 +194,36 @@ typedef struct
 	zoneTail_t		Tail;
 } StaticZeroMem_t;
 
+// the PS2 (the R5900) has no unaligned loads and stores: the headers and
+// tails at multiples of 4
+#ifdef __PS2__
+#define STATIC_MEM 4
+#define QALIGN(n) __attribute__((aligned(n)))
+#else
+#define QALIGN(n)
+#define STATIC_MEM 2
+#endif
 typedef struct
 {
 	zoneHeader_t	Header;
-	byte mem[2];
+	byte mem[STATIC_MEM];
 	zoneTail_t		Tail;
 } StaticMem_t;
 #pragma pack(pop)
 
-const static StaticZeroMem_t gZeroMalloc  =
+const static StaticZeroMem_t gZeroMalloc QALIGN(16) =
 	{ {ZONE_MAGIC, TAG_STATIC,0,NULL,NULL},{ZONE_MAGIC}};
 
 #ifdef DEBUG_ZONE_ALLOCS
-#define DEF_STATIC(_char) {ZONE_MAGIC, TAG_STATIC,2,NULL,NULL, "<static>",0,"",0},{_char,'\0'},{ZONE_MAGIC}
+#define DEF_STATIC(_char) {ZONE_MAGIC, TAG_STATIC,STATIC_MEM,NULL,NULL, "<static>",0,"",0},{_char,'\0'},{ZONE_MAGIC}
 #else
-#define DEF_STATIC(_char) {ZONE_MAGIC, TAG_STATIC,2,NULL,NULL			        },{_char,'\0'},{ZONE_MAGIC}
+#define DEF_STATIC(_char) {ZONE_MAGIC, TAG_STATIC,STATIC_MEM,NULL,NULL			        },{_char,'\0'},{ZONE_MAGIC}
 #endif
 
-const static StaticMem_t gEmptyString =
+const static StaticMem_t gEmptyString QALIGN(16) =
 	{ DEF_STATIC('\0') };
 
-const static StaticMem_t gNumberString[] = {
+const static StaticMem_t gNumberString[] QALIGN(16) = {
 	{ DEF_STATIC('0') },
 	{ DEF_STATIC('1') },
 	{ DEF_STATIC('2') },
@@ -260,6 +281,10 @@ void *Z_Malloc(int iSize, memtag_t eTag, qboolean bZeroit, int /*unusedAlign*/)
 		return &pMemory[1];
 	}
 
+#ifdef __PS2__
+	// the tail's magic at a multiple of 4 (no unaligned stores)
+	iSize = (iSize + 3) & ~3;
+#endif
 	// Add in tracking info and round to a longword...  (ignore longword aligning now we're not using contiguous blocks)
 	//
 //	int iRealSize = (iSize + sizeof(zoneHeader_t) + sizeof(zoneTail_t) + 3) & 0xfffffffc;
@@ -275,6 +300,12 @@ void *Z_Malloc(int iSize, memtag_t eTag, qboolean bZeroit, int /*unusedAlign*/)
 			Sys_Sleep(1000);	// sleep for a second, so Windows has a chance to shuffle mem to de-swiss-cheese it
 		}
 
+#ifdef __PS2__
+		pMemory = (zoneHeader_t *) ps2_zalloc( iRealSize, eTag, bZeroit );
+		if (!pMemory && (eTag == TAG_SND_RAWDATA || eTag == TAG_SND_DYNAMICMUSIC || eTag == TAG_SND_MP3STREAMHDR))
+			pMemory = (zoneHeader_t *) ps2_zalloc_snd( iRealSize, bZeroit );
+		if (pMemory) break;
+#endif
 		if (bZeroit) {
 			pMemory = (zoneHeader_t *) calloc ( iRealSize, 1 );
 		} else {
@@ -483,6 +514,9 @@ static int Zone_FreeBlock(zoneHeader_t *pMemory)
 
 		//debugging double frees
 		pMemory->iMagic = INT_ID('F','R','E','E');
+#ifdef __PS2__
+		if (!ps2_zfree(pMemory, iSize + sizeof(zoneHeader_t) + sizeof(zoneTail_t), pMemory->eTag))
+#endif
 		free (pMemory);
 
 
@@ -504,6 +538,14 @@ static int Zone_FreeBlock(zoneHeader_t *pMemory)
 // returns block size if so
 qboolean Z_IsFromZone(const void *pvAddress, memtag_t eTag)
 {
+#ifdef __PS2__
+	// zone blocks are aligned: anything else (a string in the game's data)
+	// is not from the zone, and reading its "header" would fault
+	if ((uintptr_t)pvAddress & 3)
+	{
+		return qfalse;
+	}
+#endif
 	const zoneHeader_t *pMemory = ((const zoneHeader_t *)pvAddress) - 1;
 #if 1	//debugging double free
 	if (pMemory->iMagic == INT_ID('F','R','E','E'))

@@ -37,6 +37,26 @@ along with this program; if not, see <http://www.gnu.org/licenses/>.
 
 // Because renderer.
 #include "../rd-common/tr_public.h"
+
+#ifdef __PS2__
+// built without exceptions: Com_Error's ERR_DROP / ERR_DISCONNECT go back to
+// the innermost PS2_TRY by longjmp (Com_Init's, Com_Frame's)
+#include <setjmp.h>
+static jmp_buf *com_errorJmp;
+#define PS2_TRY \
+	jmp_buf ps2_jb; \
+	jmp_buf *ps2_prevJmp = com_errorJmp; \
+	int ps2_code; \
+	com_errorJmp = &ps2_jb; \
+	if ( ( ps2_code = setjmp( ps2_jb ) ) == 0 )
+#define PS2_CATCH( c ) else for ( int c = ps2_code, ps2_once = 1; ps2_once; ps2_once = 0 )
+#define PS2_TRY_END ( com_errorJmp = ps2_prevJmp )
+#else
+#define PS2_TRY try
+#define PS2_CATCH( c ) catch ( int c )
+#define PS2_TRY_END ( (void)0 )
+#endif
+
 extern refexport_t re;
 
 static fileHandle_t	logfile;
@@ -323,7 +343,17 @@ void NORETURN QDECL Com_Error( int code, const char *fmt, ... ) {
 
 	SG_Shutdown();	// close any file pointers
 	if ( code == ERR_DISCONNECT || code == ERR_DROP ) {
+#ifdef __PS2__
+		// built without exceptions: back to Com_Init's or Com_Frame's setjmp
+		if ( com_errorJmp ) {
+			longjmp( *com_errorJmp, code );
+		}
+		code = ERR_FATAL;
+		SV_Shutdown (va("Server fatal crashed: %s\n", com_errorMessage));
+		CL_Shutdown ();
+#else
 		throw code;
+#endif
 	} else {
 		SV_Shutdown (va("Server fatal crashed: %s\n", com_errorMessage));
 		CL_Shutdown ();
@@ -1082,7 +1112,7 @@ void Com_Init( char *commandLine ) {
 
 	Com_Printf( "%s %s %s\n", JK_VERSION, PLATFORM_STRING, SOURCE_DATE );
 
-	try {
+	PS2_TRY {
 		Com_InitZoneMemory();
 		Cvar_Init ();
 
@@ -1209,11 +1239,13 @@ void Com_Init( char *commandLine ) {
 		//	Cvar_Set( "g_dismemberment", "0");	//just in case it was archived
 		//}
 	}
-	catch ( int code )
+	PS2_CATCH( code )
 	{
+		PS2_TRY_END;
 		Com_CatchError (code);
 		Sys_Error ("Error during initialization %s", Com_ErrorString (code));
 	}
+	PS2_TRY_END;
 }
 
 //==================================================================
@@ -1384,7 +1416,7 @@ void G2Time_ReportTimers(void);
 #endif
 
 void Com_Frame( void ) {
-	try
+	PS2_TRY
 	{
 		int		timeBeforeFirstEvents = 0, timeBeforeServer = 0, timeBeforeEvents = 0, timeBeforeClient = 0, timeAfter = 0;
 		int		msec, minMsec;
@@ -1569,12 +1601,14 @@ void Com_Frame( void ) {
 
 		com_frameNumber++;
 	}
-	catch ( int code )
+	PS2_CATCH( code )
 	{
+		PS2_TRY_END;
 		Com_CatchError (code);
 		Com_Printf ("%s\n", Com_ErrorString (code));
 		return;
 	}
+	PS2_TRY_END;
 
 #ifdef G2_PERFORMANCE_ANALYSIS
 	if (com_G2Report && com_G2Report->integer)

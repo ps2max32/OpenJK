@@ -130,6 +130,9 @@ typedef struct image_s {
 
 	bool		allowPicmip;
 	short		iLastLevelUsedOn;
+#ifdef RD_PS2
+	void		*rp;	// its rp_image (rd-ps2/rp_ja.cpp): 0 not looked up yet
+#endif
 } image_t;
 
 
@@ -1842,3 +1845,8 @@ Ghoul2 Insert End
 
 // tr_surfacesprites
 void RB_DrawSurfaceSprites( shaderStage_t *stage, shaderCommands_t *input);
+
+#ifdef RD_PS2
+// drawn by the PS2 renderer (rd-ps2/rp_ja.cpp)
+#include "../rd-ps2/rp_ja.h"
+#endif

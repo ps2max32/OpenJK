@@ -742,6 +742,10 @@ char *Sys_StripAppBundle( char *dir )
 #	endif
 #endif
 
+#ifdef __PS2__
+// code/ps2/ps2_sys.cpp's main calls it with the PS2's arguments
+#define main ps2_ja_main
+#endif
 int main ( int argc, char* argv[] )
 {
 	int		i;
